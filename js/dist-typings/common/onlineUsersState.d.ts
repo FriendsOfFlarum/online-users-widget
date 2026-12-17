@@ -5,11 +5,13 @@
  * again*, and a list is out of date when either
  *
  * - it was fetched more than {@link STALE_AFTER} ago, which covers navigating away
- *   and coming back (and forums without realtime, where nothing else would ever
- *   refresh it), or
+ *   and coming back, or
  * - a presence event said it has probably changed and it has not been refetched
  *   since. Events only count while a widget is mounted; one that arrives while the
  *   widget is off screen stays pending, and the refetch happens when it returns.
+ *
+ * While it stays on screen it is also refetched periodically: people dropping off raise
+ * no event, and without realtime nothing does. A hidden tab asks nothing until it is shown.
  */
 export declare class OnlineUsersState {
     protected fetchedAt: number;
@@ -20,6 +22,8 @@ export declare class OnlineUsersState {
     /** When each presence event not yet reflected in the list arrived. */
     protected pendingEvents: number[];
     protected timer: ReturnType<typeof setTimeout> | null;
+    protected periodicTimer: ReturnType<typeof setTimeout> | null;
+    protected onVisibilityChange: () => void;
     /** Request ordering: a response is dropped if a later request already landed. */
     protected started: number;
     protected applied: number;
@@ -38,6 +42,8 @@ export declare class OnlineUsersState {
      */
     widgetCreated(): void;
     widgetRemoved(): void;
+    protected catchUp(): void;
+    protected schedulePeriodicRefresh(elapsed?: number): void;
     /**
      * Presence says someone joined (or the socket reconnected and events may have
      * been missed): the list has probably changed.
@@ -58,12 +64,14 @@ export declare class OnlineUsersState {
      * replaces the `onlineUsers` relationship wholesale rather than merging into
      * it, so users correctly disappear once the server stops returning them.
      *
-     * `include` is narrowed so the response carries only the online users, not the
-     * forum's other default includes.
+     * `include` and `fields` are narrowed so the server works out only the online users,
+     * not everything else that extensions add to the forum resource. The permission is
+     * there so that a widget whose viewer loses it goes away. The users are not narrowed,
+     * as they end up in the store that the rest of the page uses.
      *
      * This runs in the background, so a failure is swallowed rather than alerting
      * the user about something they did not ask for; the list simply stays as it
-     * was and is still considered stale, so the next mount tries again.
+     * was and is still considered stale, so the next refetch tries again.
      *
      * @param fresh ask the server to skip its cached answer; see
      *              `UserRepository::FRESH_WINDOW`.
