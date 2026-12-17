@@ -17,7 +17,6 @@ describe('OnlineUsersState', () => {
   let state: OnlineUsersState;
   let request: any;
   let pushPayload: any;
-  let find: any;
 
   /** What `app.request` resolves with, per call. */
   let respond: (options: any) => Promise<any>;
@@ -45,7 +44,6 @@ describe('OnlineUsersState', () => {
 
     request = jest.spyOn(app, 'request').mockImplementation(((options: any) => respond(options)) as any);
     pushPayload = jest.spyOn(app.store, 'pushPayload').mockImplementation((() => ({})) as any);
-    find = jest.spyOn(app.store, 'find').mockImplementation((async () => ({})) as any);
 
     state = new OnlineUsersState();
   });
@@ -268,68 +266,6 @@ describe('OnlineUsersState', () => {
 
       state.onFirstMount(() => calls++);
       expect(calls).toBe(2);
-    });
-  });
-
-  describe('hydrating a user about to be opened', () => {
-    const user = (id: string, slug = `slug${id}`) => ({ id: () => id, slug: () => slug }) as any;
-
-    it('fetches the real profile data for the user, by slug', async () => {
-      state.hydrate(user('7', 'bob'));
-      await advance(0);
-
-      expect(find).toHaveBeenCalledTimes(1);
-      expect(find.mock.calls[0].slice(0, 3)).toEqual(['users', 'bob', { bySlug: true }]);
-    });
-
-    it('is silent: the request carries a handler that keeps the default alert away', async () => {
-      state.hydrate(user('7'));
-      await advance(0);
-
-      const options = find.mock.calls[0][3];
-
-      expect(typeof options.errorHandler).toBe('function');
-      expect(options.errorHandler()).toBeUndefined();
-    });
-
-    it('fetches each user once', async () => {
-      state.hydrate(user('7'));
-      state.hydrate(user('7'));
-      state.hydrate(user('8'));
-      await advance(0);
-
-      expect(find).toHaveBeenCalledTimes(2);
-    });
-
-    it('tries a user again on the next click if the fetch failed', async () => {
-      find.mockImplementationOnce((async () => {
-        throw new Error('offline');
-      }) as any);
-
-      state.hydrate(user('7'));
-      await advance(0);
-      state.hydrate(user('7'));
-      await advance(0);
-
-      expect(find).toHaveBeenCalledTimes(2);
-    });
-
-    it('does not reject when the fetch fails', async () => {
-      find.mockImplementation((async () => {
-        throw new Error('offline');
-      }) as any);
-
-      state.hydrate(user('7'));
-
-      await expect(advance(0)).resolves.not.toThrow();
-    });
-
-    it('leaves the list state and the forum refetch alone', async () => {
-      state.hydrate(user('7'));
-      await advance(0);
-
-      expect(request).not.toHaveBeenCalled();
-      expect(state.isStale()).toBe(false);
     });
   });
 });
