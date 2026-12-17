@@ -11,6 +11,7 @@
 
 namespace FoF\OnlineUsers\Tests\integration;
 
+use Carbon\Carbon;
 use Flarum\Group\Group;
 use Flarum\User\User;
 use FoF\OnlineUsers\Tests\Support\FakeCacheAdapter;
@@ -45,7 +46,7 @@ class OnlineUsersListTest extends OnlineUsersTestCase
         $this->assertEquals(1, $result['count']);
     }
 
-    public function test_the_cap_limits_the_list_but_not_the_count_and_keeps_most_recent_first()
+    public function test_the_cap_limits_the_list_by_username_but_not_the_count()
     {
         $this->setting('fof-online-users-widget.max_users', 2);
 
@@ -55,14 +56,14 @@ class OnlineUsersListTest extends OnlineUsersTestCase
                 $this->user(10, 4),
                 $this->user(11, 1),
                 $this->user(12, 3),
-                $this->user(13, 2),
+                $this->user(13, 2, ['username' => 'aaron']),
             ],
         ]);
 
         $result = $this->repository()->getOnlineUsers($this->actor(2));
 
         $this->assertEquals(4, $result['count']);
-        $this->assertEquals([11, 13], $this->ids($result['users']));
+        $this->assertEquals([13, 10], $this->ids($result['users']));
     }
 
     public function test_opted_out_users_are_hidden_from_the_list_and_the_count()
@@ -158,5 +159,34 @@ class OnlineUsersListTest extends OnlineUsersTestCase
 
         $this->assertNotEmpty($result['users']);
         $this->assertEquals(2, $result['count']);
+    }
+
+    public function test_who_is_listed_does_not_depend_on_who_was_seen_last()
+    {
+        $this->setting('fof-online-users-widget.max_users', 2);
+
+        $this->prepareDatabase([
+            User::class => [$this->member(), $this->user(10, 3), $this->user(11, 2), $this->user(12, 1)],
+        ]);
+
+        $before = $this->repository()->getOnlineUsers($this->actor(2));
+
+        $this->database()->table('users')->where('id', 12)->update(['last_seen_at' => Carbon::now()->toDateTimeString()]);
+        $this->database()->table('users')->where('id', 11)->update(['last_seen_at' => Carbon::now()->subMinutes(4)->toDateTimeString()]);
+
+        $after = $this->repository()->getOnlineUsers($this->actor(2));
+
+        $this->assertEquals($this->ids($before['users']), $this->ids($after['users']));
+    }
+
+    public function test_an_interval_core_cannot_support_is_raised_so_active_users_do_not_flicker()
+    {
+        $this->setting('fof-online-users-widget.last_seen_interval', 1);
+
+        // Core saves `last_seen_at` at most every 3 minutes, so this user may well have
+        // made a request a second ago.
+        $this->prepareDatabase([User::class => [$this->member(), $this->user(10, 3), $this->user(11, 5)]]);
+
+        $this->assertEquals([10], $this->ids($this->repository()->getOnlineUsers($this->actor(2))['users']));
     }
 }
