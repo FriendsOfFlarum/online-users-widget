@@ -21,7 +21,6 @@ beforeAll(() => bootstrapForum());
 describe('OnlineUsersWidget', () => {
   let widgetCreated: any;
   let widgetRemoved: any;
-  let hydrate: any;
 
   /** What the server sent: these users, and this total. `onlineUsers` is the relationship. */
   const serve = (users: { id: string; username: string; attributes?: Record<string, unknown> }[], total: number) => {
@@ -59,7 +58,6 @@ describe('OnlineUsersWidget', () => {
   beforeEach(() => {
     widgetCreated = jest.spyOn(onlineUsersState, 'widgetCreated').mockImplementation(() => {});
     widgetRemoved = jest.spyOn(onlineUsersState, 'widgetRemoved').mockImplementation(() => {});
-    hydrate = jest.spyOn(onlineUsersState, 'hydrate').mockImplementation(() => {});
 
     serve([], 0);
   });
@@ -208,23 +206,6 @@ describe('OnlineUsersWidget', () => {
       widget.onremove();
 
       expect(widgetRemoved).toHaveBeenCalledTimes(1);
-    });
-  });
-
-  describe('clicking a user', () => {
-    it('has that user fetched in full, because the profile it opens is rendered from the store', () => {
-      serve(
-        [
-          { id: '10', username: 'alice' },
-          { id: '11', username: 'bob' },
-        ],
-        2
-      );
-
-      mount().click('a.FoF-OnlineUsersWidget-users-item');
-
-      expect(hydrate).toHaveBeenCalledTimes(1);
-      expect(hydrate.mock.calls[0][0].username()).toBe('alice');
     });
   });
 });

@@ -11,7 +11,7 @@ A [Flarum](http://flarum.org) extension. Forum Widget That Lists Online Users.
 
 ## Requirements
 
-- Flarum 2.x
+- Flarum 2.1 or later
 - [Forum Widgets Core](https://github.com/FriendsOfFlarum/forum-widgets-core), which is installed with this extension
 - Optionally, [flarum/realtime](https://github.com/flarum/framework/tree/2.x/extensions/realtime) for [live updates](#live-updates-with-flarumrealtime)
 
