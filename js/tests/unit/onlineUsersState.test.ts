@@ -21,6 +21,13 @@ describe('OnlineUsersState', () => {
   /** What `app.request` resolves with, per call. */
   let respond: (options: any) => Promise<any>;
 
+  const narrowed = { include: 'onlineUsers', fields: { forums: 'onlineUsers,totalOnlineUsers,canViewOnlineUsersWidget' } };
+
+  const setVisibility = (value: DocumentVisibilityState) => {
+    jest.spyOn(document, 'visibilityState', 'get').mockReturnValue(value);
+    document.dispatchEvent(new Event('visibilitychange'));
+  };
+
   const advance = (ms: number) => jest.advanceTimersByTimeAsync(ms);
 
   /** A request that has been made, with the params it carried. */
@@ -49,6 +56,9 @@ describe('OnlineUsersState', () => {
   });
 
   afterEach(() => {
+    // Stop listening for visibility changes: the document outlives the test.
+    while ((state as any).mounted > 0) state.widgetRemoved();
+
     jest.restoreAllMocks();
     jest.useRealTimers();
   });
@@ -68,7 +78,7 @@ describe('OnlineUsersState', () => {
       await advance(0);
 
       expect(request).toHaveBeenCalledTimes(1);
-      expect(params()).toEqual({ include: 'onlineUsers' });
+      expect(params()).toEqual(narrowed);
       expect(pushPayload).toHaveBeenCalledTimes(1);
     });
 
@@ -95,7 +105,7 @@ describe('OnlineUsersState', () => {
       await advance(0);
 
       expect(request).toHaveBeenCalledTimes(1);
-      expect(params()).toEqual({ include: 'onlineUsers', onlineUsersFresh: 1 });
+      expect(params()).toEqual({ ...narrowed, onlineUsersFresh: 1 });
     });
   });
 
@@ -114,7 +124,7 @@ describe('OnlineUsersState', () => {
       await advance(6_000);
 
       expect(request).toHaveBeenCalledTimes(1);
-      expect(params()).toEqual({ include: 'onlineUsers', onlineUsersFresh: 1 });
+      expect(params()).toEqual({ ...narrowed, onlineUsersFresh: 1 });
     });
 
     it('never trigger a refetch sooner than 2 seconds after the event', async () => {
@@ -199,6 +209,130 @@ describe('OnlineUsersState', () => {
 
       await advance(6_000);
 
+      expect(request).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('while a widget stays on screen', () => {
+    it('refetches periodically, through the normal cache', async () => {
+      state.widgetCreated();
+
+      await advance(44_000);
+      expect(request).not.toHaveBeenCalled();
+
+      await advance(1_000);
+      expect(request).toHaveBeenCalledTimes(1);
+      expect(params()).toEqual(narrowed);
+
+      await advance(45_000);
+      expect(request).toHaveBeenCalledTimes(2);
+    });
+
+    it('keeps trying after a failure', async () => {
+      respond = async () => {
+        throw new Error('offline');
+      };
+
+      state.widgetCreated();
+      await advance(90_000);
+
+      expect(request).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not double up when something else has just refetched', async () => {
+      state.widgetCreated();
+      await advance(40_000);
+      state.presenceChanged();
+      await advance(3_500);
+      expect(request).toHaveBeenCalledTimes(1);
+
+      await advance(44_000);
+      expect(request).toHaveBeenCalledTimes(1);
+
+      await advance(1_000);
+      expect(request).toHaveBeenCalledTimes(2);
+    });
+
+    it('is not put off by switching tabs, or by leaving the page and coming back', async () => {
+      state.widgetCreated();
+      await advance(29_000);
+      setVisibility('visible');
+      await advance(16_000);
+      expect(request).toHaveBeenCalledTimes(1);
+
+      await advance(29_000);
+      state.widgetRemoved();
+      state.widgetCreated();
+      await advance(16_000);
+      expect(request).toHaveBeenCalledTimes(2);
+    });
+
+    it('spreads the refetches out', async () => {
+      (Math.random as any).mockReturnValue(0.99);
+      state.widgetCreated();
+      await advance(49_000);
+      expect(request).not.toHaveBeenCalled();
+
+      await advance(1_000);
+      expect(request).toHaveBeenCalledTimes(1);
+    });
+
+    it('stops when the last widget goes away', async () => {
+      state.widgetCreated();
+      state.widgetCreated();
+      state.widgetRemoved();
+      await advance(45_000);
+      expect(request).toHaveBeenCalledTimes(1);
+
+      state.widgetRemoved();
+      await advance(200_000);
+      setVisibility('visible');
+      await advance(0);
+      expect(request).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaves the refetch to a presence event that is already waiting for its own', async () => {
+      state.widgetCreated();
+      await advance(44_000);
+      state.presenceChanged();
+
+      await advance(3_499); // past the periodic refetch, due at 45s
+      expect(request).not.toHaveBeenCalled();
+
+      await advance(1);
+      expect(request).toHaveBeenCalledTimes(1);
+
+      await advance(45_000);
+      expect(request).toHaveBeenCalledTimes(2);
+    });
+
+    it('asks nothing for presence events while the tab is hidden, and catches up once when it is shown', async () => {
+      state.widgetCreated();
+      state.presenceChanged(); // its refetch is due after the tab is hidden
+      await advance(1_000);
+      setVisibility('hidden');
+      await advance(10_000);
+      state.presenceChanged();
+      await advance(10_000);
+      expect(request).not.toHaveBeenCalled();
+
+      setVisibility('visible');
+      await advance(5_000);
+      expect(request).toHaveBeenCalledTimes(1);
+      expect(params()).toEqual({ ...narrowed, onlineUsersFresh: 1 });
+    });
+
+    it('asks nothing while the tab is hidden, and catches up when it is shown again', async () => {
+      state.widgetCreated();
+      setVisibility('hidden');
+      await advance(200_000);
+      expect(request).not.toHaveBeenCalled();
+
+      setVisibility('visible');
+      await advance(0);
+      expect(request).toHaveBeenCalledTimes(1);
+
+      await advance(45_000);
       expect(request).toHaveBeenCalledTimes(2);
     });
   });

@@ -15,6 +15,7 @@ use Carbon\Carbon;
 use Flarum\Settings\SettingsRepositoryInterface;
 use Flarum\User\User;
 use FoF\ForumWidgets\SafeCacheRepositoryAdapter;
+use Illuminate\Contracts\Cache\Repository;
 use Illuminate\Database\Eloquent\Builder;
 
 class UserRepository
@@ -22,6 +23,14 @@ class UserRepository
     public const DEFAULT_MAX_USERS = 15;
     public const DEFAULT_CACHE_TTL = 30;
     public const DEFAULT_LAST_SEEN_INTERVAL = 5;
+
+    /**
+     * Minutes. Core saves `last_seen_at` at most every 3 (`User::LAST_SEEN_UPDATE_DIFF`),
+     * so with a shorter interval people would drop off while they are active. The
+     * refetch of an open widget (`REFRESH_EVERY` in onlineUsersState.ts) has to fit
+     * in what is left.
+     */
+    public const MIN_LAST_SEEN_INTERVAL = 4;
 
     /**
      * Seconds that fresh requests share one cache entry for.
@@ -43,8 +52,12 @@ class UserRepository
         static::$cacheKeyParameters[] = $parameter;
     }
 
-    public function __construct(protected SettingsRepositoryInterface $settings, protected SafeCacheRepositoryAdapter $cache)
-    {
+    public function __construct(
+        protected SettingsRepositoryInterface $settings,
+        protected SafeCacheRepositoryAdapter $cache,
+        protected Repository $store,
+        protected ConnectedUsers $connected
+    ) {
     }
 
     /**
@@ -100,13 +113,10 @@ class UserRepository
      * Resolve the users to show as online, plus the total before the
      * `max_users` cap is applied.
      *
-     * "Online" means `last_seen_at` within `last_seen_interval`. This is
-     * deliberately the only definition: realtime's `presence-online` roster is
-     * an exact list of live sockets, but it is also the *subscriber* list, and
-     * subscribing requires `viewOnlineUsersWidget` — so on any forum that
-     * restricts that permission the roster is a small subset of who is actually
-     * online, and using it would shrink the list rather than sharpen it.
-     * Realtime instead refetches this result when membership changes.
+     * "Online" means seen within `last_seen_interval`: by making a request
+     * (`last_seen_at`) or, with realtime, by holding a connection. The latter is
+     * asked of realtime's own per-member channels rather than of the
+     * `presence-online` roster, which only has those who may see the widget.
      *
      * @param bool $fresh Bypass the normal cache entry; see {@see FRESH_WINDOW}.
      *
@@ -116,7 +126,7 @@ class UserRepository
     {
         $limit = $this->intSetting('fof-online-users-widget.max_users', self::DEFAULT_MAX_USERS, 1);
         $ttl = $this->intSetting('fof-online-users-widget.cache_ttl', self::DEFAULT_CACHE_TTL, 0);
-        $interval = $this->intSetting('fof-online-users-widget.last_seen_interval', self::DEFAULT_LAST_SEEN_INTERVAL, 1);
+        $interval = $this->interval();
 
         // The adapter returns null, without running the callback, when it cannot
         // cache (storage/cache not writable). That is a cache miss, not "nobody
@@ -124,18 +134,53 @@ class UserRepository
         return $this->cache->remember(
             $this->cacheKey($actor, $limit, $ttl, $interval, $fresh),
             $ttl,
-            fn () => $this->queryOnlineUserIds($actor, $limit, $interval)
-        ) ?? $this->queryOnlineUserIds($actor, $limit, $interval);
+            function () use ($actor, $limit, $ttl, $interval, $fresh) {
+                $online = $this->queryOnlineUserIds($actor, $limit);
+
+                // Or reloading the page would go back to an older list than the one
+                // the fresh request put on screen.
+                if ($fresh) {
+                    $this->store->put($this->cacheKey($actor, $limit, $ttl, $interval, false), $online, $ttl);
+                }
+
+                return $online;
+            }
+        ) ?? $this->queryOnlineUserIds($actor, $limit);
+    }
+
+    protected function interval(): int
+    {
+        return $this->intSetting('fof-online-users-widget.last_seen_interval', self::DEFAULT_LAST_SEEN_INTERVAL, self::MIN_LAST_SEEN_INTERVAL);
+    }
+
+    protected function onlineSince(): Carbon
+    {
+        return Carbon::now()->subMinutes($this->interval());
+    }
+
+    public function rememberConnected(): void
+    {
+        $this->connected->snapshot($this->onlineSince());
     }
 
     /**
      * @return array{users: int[], count: int}
      */
-    protected function queryOnlineUserIds(User $actor, int $limit, int $interval): array
+    protected function queryOnlineUserIds(User $actor, int $limit): array
     {
+        $since = $this->onlineSince();
+        // Where an actor sees at most themselves, the request they are making is enough.
+        $connected = $this->visibilityScope($actor) === 'forum' ? $this->connected->since($since) : [];
+
         $query = User::query()
             ->whereVisibleTo($actor)
-            ->where('last_seen_at', '>', Carbon::now()->subMinutes($interval));
+            ->where(function (Builder $query) use ($since, $connected) {
+                $query->where('last_seen_at', '>', $since);
+
+                if ($connected) {
+                    $query->orWhereIntegerInRaw('id', $connected);
+                }
+            });
 
         // user.viewLastSeenAt is a permission that allows viewing online state
         // regardless of the privacy preference not to be shown. Applied in SQL
@@ -148,9 +193,9 @@ class UserRepository
         $count = $query->count();
 
         return [
-            // Without an order the cap picks an arbitrary N users, and which ones
-            // can change from one request to the next.
-            'users' => $query->orderByDesc('last_seen_at')->orderBy('id')->limit($limit)->pluck('id')->all(),
+            // Not by `last_seen_at`: anyone's click would then push someone else out
+            // of a capped list.
+            'users' => $query->orderBy('username')->limit($limit)->pluck('id')->all(),
             'count' => $count,
         ];
     }
@@ -194,6 +239,8 @@ class UserRepository
         $visible = User::query()
             ->whereVisibleTo($actor)
             ->whereIn('id', $online['users'])
+            // Permission checks in the users' own fields read them, one user at a time.
+            ->with('groups')
             ->get()
             ->keyBy('id');
 

@@ -40,7 +40,7 @@
         "flarum/realtime": "^2.0.0"
     },
     "suggest": {
-        "flarum/realtime": "Enables live updates of the online users list via the presence-online WebSocket channel."
+        "flarum/realtime": "Updates the online users list live, and counts everyone with the forum open as online."
     },
     "autoload": {
         "psr-4": {

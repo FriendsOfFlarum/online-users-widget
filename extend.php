@@ -16,6 +16,7 @@ use Flarum\Api\Endpoint;
 use Flarum\Api\Resource;
 use Flarum\Api\Schema;
 use Flarum\Extend;
+use Flarum\Foundation\Event\ClearingCache;
 use Flarum\User\User;
 use WeakMap;
 
@@ -97,6 +98,11 @@ return [
                     'online',
                     fn (User $actor) => Access::canJoinPresence($actor)
                 ),
+
+            // Clearing the cache forgets who was connected, and may restart the websocket
+            // server. It only checks for that every 10 seconds, so it can still be asked.
+            (new Extend\Event())
+                ->listen(ClearingCache::class, fn () => resolve(UserRepository::class)->rememberConnected()),
         ]),
 
     (new Extend\Settings())

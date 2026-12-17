@@ -112,7 +112,7 @@ class QueryCostTest extends OnlineUsersTestCase
      */
     protected function widgetQueries(array $queries): int
     {
-        return count(array_filter(array_column($queries, 'sql'), fn (string $sql) => str_contains($sql, 'from users where last_seen_at')));
+        return count(array_filter(array_column($queries, 'sql'), fn (string $sql) => str_contains($sql, 'from users where (last_seen_at')));
     }
 
     /**
@@ -153,7 +153,8 @@ class QueryCostTest extends OnlineUsersTestCase
     public function test_the_refetch_does_not_grow_either()
     {
         $this->seedOnlineUsers(3);
-        $query = ['include' => 'onlineUsers'];
+        // What onlineUsersState.ts sends.
+        $query = ['include' => 'onlineUsers', 'fields' => ['forums' => 'onlineUsers,totalOnlineUsers,canViewOnlineUsersWidget']];
 
         $this->forumDocument(2, $query); // the first request pays one-off boot queries
         $few = count($this->queriesDuring(fn () => $this->forumDocument(2, $query)));
@@ -162,6 +163,33 @@ class QueryCostTest extends OnlineUsersTestCase
         $many = count($this->queriesDuring(fn () => $this->forumDocument(2, $query)));
 
         $this->assertEquals($few, $many, "3 online users took $few queries, 15 took $many");
+    }
+
+    public function test_it_does_not_grow_for_an_administrator_either()
+    {
+        // Core works out more about each user for them, from the user's groups.
+        $this->seedOnlineUsers(3);
+
+        $this->forumDocument(1);
+        $few = count($this->queriesDuring(fn () => $this->forumDocument(1)));
+
+        $this->seedMore(12);
+        $many = count($this->queriesDuring(fn () => $this->forumDocument(1)));
+
+        $this->assertEquals($few, $many, "3 online users took $few queries, 15 took $many");
+    }
+
+    public function test_the_refetch_carries_the_list_and_not_the_rest_of_the_forum()
+    {
+        $this->seedOnlineUsers(3);
+
+        $document = $this->forumDocument(2, ['include' => 'onlineUsers', 'fields' => ['forums' => 'onlineUsers,totalOnlineUsers,canViewOnlineUsersWidget']]);
+
+        // The actor is online too, from making the request.
+        $this->assertEquals(4, $document['data']['attributes']['totalOnlineUsers']);
+        $this->assertCount(4, $document['data']['relationships']['onlineUsers']['data']);
+        $this->assertTrue($document['data']['attributes']['canViewOnlineUsersWidget']);
+        $this->assertArrayNotHasKey('title', $document['data']['attributes']);
     }
 
     public function test_each_widget_query_runs_once_per_request()
@@ -174,8 +202,8 @@ class QueryCostTest extends OnlineUsersTestCase
         $widget = fn (string $needle) => count(array_filter($sqlOf, fn ($sql) => str_contains($sql, $needle)));
 
         // The total and the list are two fields over one result.
-        $this->assertEquals(1, $widget('count(*) as aggregate from users where last_seen_at'), 'the count');
-        $this->assertEquals(1, $widget('select id from users where last_seen_at'), 'the ids');
+        $this->assertEquals(1, $widget('count(*) as aggregate from users where (last_seen_at'), 'the count');
+        $this->assertEquals(1, $widget('select id from users where (last_seen_at'), 'the ids');
         $this->assertEquals(1, $widget('from users where id in'), 'the users, loaded together');
     }
 
@@ -218,7 +246,7 @@ class QueryCostTest extends OnlineUsersTestCase
         $hit = $this->queriesDuring(fn () => $repository->getOnlineUsers($actor));
 
         $this->assertSame(0, $this->widgetQueries($hit), 'the count and the ids come from the cache');
-        $this->assertCount(1, $hit, 'just the users: '.implode("\n", array_column($hit, 'sql')));
+        $this->assertCount(2, $hit, 'just the users and their groups: '.implode("\n", array_column($hit, 'sql')));
     }
 
     /**

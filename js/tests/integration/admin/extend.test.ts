@@ -30,7 +30,7 @@ describe('admin extend', () => {
     // The server falls back to its defaults for blank or non-numeric values, and clamps
     // the rest; the inputs stop an admin entering what would have to be clamped.
     expect(setting('fof-online-users-widget.max_users').min).toBe(1);
-    expect(setting('fof-online-users-widget.last_seen_interval').min).toBe(1);
+    expect(setting('fof-online-users-widget.last_seen_interval').min).toBe(4);
     // Zero turns caching off, which is a legitimate choice.
     expect(setting('fof-online-users-widget.cache_ttl').min).toBe(0);
   });

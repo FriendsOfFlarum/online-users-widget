@@ -13,6 +13,8 @@ namespace FoF\OnlineUsers\Tests\Support;
 
 use Closure;
 use FoF\ForumWidgets\SafeCacheRepositoryAdapter;
+use Illuminate\Cache\ArrayStore;
+use Illuminate\Cache\Repository;
 
 /**
  * In-memory stand-in for the widgets-core cache adapter.
@@ -24,13 +26,14 @@ use FoF\ForumWidgets\SafeCacheRepositoryAdapter;
  */
 class FakeCacheAdapter extends SafeCacheRepositoryAdapter
 {
-    /** @var array<string, mixed> */
-    public array $store = [];
+    /** What the code under test writes to directly; `remember()` here reads the same entries. */
+    public Repository $repository;
 
     public int $misses = 0;
 
     public function __construct(protected bool $writable = true)
     {
+        $this->repository = new Repository(new ArrayStore());
     }
 
     public function remember($key, $ttl, Closure $callback)
@@ -39,11 +42,11 @@ class FakeCacheAdapter extends SafeCacheRepositoryAdapter
             return null;
         }
 
-        if (! array_key_exists($key, $this->store)) {
+        if (! $this->repository->has($key)) {
             $this->misses++;
-            $this->store[$key] = $callback();
+            $this->repository->forever($key, $callback());
         }
 
-        return $this->store[$key];
+        return $this->repository->get($key);
     }
 }

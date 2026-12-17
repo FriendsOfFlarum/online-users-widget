@@ -12,8 +12,9 @@ export default [
     .setting(() => ({
       setting: 'fof-online-users-widget.last_seen_interval',
       label: app.translator.trans('fof-online-users-widget.admin.settings.last_seen_interval'),
+      help: app.translator.trans('fof-online-users-widget.admin.settings.last_seen_interval_help'),
       type: 'number',
-      min: 1,
+      min: 4,
     }))
     .setting(() => ({
       setting: 'fof-online-users-widget.cache_ttl',

@@ -17,7 +17,7 @@ use Flarum\Settings\SettingsRepositoryInterface;
 use Flarum\Testing\integration\TestCase;
 use Flarum\User\Guest;
 use Flarum\User\User;
-use FoF\ForumWidgets\SafeCacheRepositoryAdapter;
+use FoF\OnlineUsers\ConnectedUsers;
 use FoF\OnlineUsers\Tests\Support\FakeCacheAdapter;
 use FoF\OnlineUsers\UserRepository;
 
@@ -73,11 +73,15 @@ abstract class OnlineUsersTestCase extends TestCase
         return $id === null ? new Guest() : User::query()->findOrFail($id);
     }
 
-    protected function repository(?SafeCacheRepositoryAdapter $cache = null): UserRepository
+    protected function repository(?FakeCacheAdapter $cache = null): UserRepository
     {
+        $cache ??= new FakeCacheAdapter();
+
         return new UserRepository(
             $this->app()->getContainer()->make(SettingsRepositoryInterface::class),
-            $cache ?? new FakeCacheAdapter()
+            $cache,
+            $cache->repository,
+            $this->app()->getContainer()->make(ConnectedUsers::class)
         );
     }
 

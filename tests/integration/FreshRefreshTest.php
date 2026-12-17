@@ -79,17 +79,22 @@ class FreshRefreshTest extends OnlineUsersTestCase
         $this->assertEquals(2, $cache->misses);
     }
 
-    public function test_fresh_results_do_not_leak_into_the_normal_cache_entry()
+    public function test_a_fresh_result_also_replaces_the_normal_cache_entry()
     {
-        $this->prepareDatabase([User::class => [$this->user(2, null), $this->user(10, 1)]]);
+        $this->prepareDatabase([User::class => [$this->user(2, null), $this->user(10, 1), $this->user(11, null)]]);
 
         $cache = new FakeCacheAdapter();
         $repository = $this->repository($cache);
         $actor = $this->actor(2);
 
-        $repository->getOnlineUsers($actor, true);
-        $repository->getOnlineUsers($actor);
+        $this->assertEquals([10], $this->ids($repository->getOnlineUsers($actor)['users']));
 
+        $this->database()->table('users')->where('id', 11)->update(['last_seen_at' => Carbon::now()->toDateTimeString()]);
+        $repository->getOnlineUsers($actor, true);
+
+        // Otherwise reloading the page would bring back an older list than the one a
+        // live update had just shown.
+        $this->assertEquals([10, 11], $this->ids($repository->getOnlineUsers($actor)['users']));
         $this->assertEquals(2, $cache->misses);
     }
 }
